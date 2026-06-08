@@ -79,6 +79,8 @@ def normalize(records: list[dict[str, Any]]) -> dict[str, Any]:
                 "orderIndex": topic.get("orderIndex") or (len(topics) + 1),
             }
 
+        central_shu: dict[str, Any] | None = None
+
         flat_story = {
             "bookName":             book_name,
             "storyOrder":           story_order,
@@ -97,6 +99,7 @@ def normalize(records: list[dict[str, Any]]) -> dict[str, Any]:
             "keywordsFromIndex":    story.get("keywordsFromIndex") or [],
             "videoUrl":             story.get("videoUrl"),
             "imageUrl":             story.get("imageUrl"),
+            "centralShu":           None,
         }
         stories.append(flat_story)
 
@@ -114,6 +117,12 @@ def normalize(records: list[dict[str, Any]]) -> dict[str, Any]:
                                         "siman": int(siman), "title": title}
             elif not shu_simanim[sim_key]["title"] and title:
                 shu_simanim[sim_key]["title"] = title
+            if shu.get("isCentral"):
+                if central_shu is None:
+                    central_shu = {"sectionName": section, "siman": int(siman)}
+                else:
+                    print(f"WARNING: Story {skey} has multiple isCentral entries; keeping first.",
+                          file=sys.stderr)
             link_key = (book_name, story_order, section, int(siman), int(seif))
             if link_key in seen_s2shu:
                 continue
@@ -122,6 +131,8 @@ def normalize(records: list[dict[str, Any]]) -> dict[str, Any]:
                 "bookName": book_name, "storyOrder": story_order,
                 "sectionName": section, "siman": int(siman), "seif": int(seif),
             })
+
+        flat_story["centralShu"] = central_shu
 
         for shas in rec.get("shas") or []:
             masechet = (shas.get("masechet") or "").strip()
@@ -180,6 +191,8 @@ def validate(seed: dict[str, Any]) -> list[str]:
             errors.append(f"Story {s['bookName']!r}-{s['storyOrder']}: unknown book")
         if (s["bookName"], s["topicName"]) not in topic_keys:
             errors.append(f"Story {s['bookName']!r}-{s['storyOrder']}: unknown topic {s['topicName']!r}")
+        if s.get("centralShu") and (s["centralShu"]["sectionName"], s["centralShu"]["siman"]) not in siman_keys:
+            errors.append(f"Story {s['bookName']!r}-{s['storyOrder']}: centralShu ({s['centralShu']['sectionName']!r}, {s['centralShu']['siman']}) not in shu_simanim")
     for r in seed["story_to_shu"]:
         if (r["bookName"], r["storyOrder"]) not in story_keys:
             errors.append(f"story_to_shu: unknown story {r['bookName']!r}-{r['storyOrder']}")

@@ -37,6 +37,7 @@ from pgvector.psycopg2 import register_vector
 EMBEDDING_MODEL = "text-embedding-3-small"
 DIM             = 1536          # 3-small=1536, 3-large=3072
 BATCH_SIZE      = 50
+MAX_CHARS       = 20_000   # ~8000 טוקנים בעברית; חוסם חריגה מהמגבלה של OpenAI
 
 MAX_RETRIES         = 5
 INITIAL_BACKOFF     = 2.0
@@ -110,14 +111,14 @@ def build_search_text(row: dict[str, Any]) -> str:
         _rep(topic_name,   3),
         _rep(summary,      2),
         _rep(short_answer, 2),
-        _rep(expansion,    2),
+        _rep(expansion,    1),
         _rep(shu_text,     2),
         _rep(shas_text,    2),
         _rep(concepts,     1),
         _rep(keywords,     1),
         _rep(legal_q,      1),
     ]
-    return " ".join(p for p in parts if p)
+    return " ".join(p for p in parts if p)[:MAX_CHARS]
 
 
 # ---- DB queries ----

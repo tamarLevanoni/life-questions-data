@@ -54,7 +54,7 @@ embeddings בDB (generate_embeddings_db.py)
     {
       "section": "חושן משפט",
       "siman": 378,
-      "seif": 0,
+      "isCentral": true,        // מסמן כסימן המרכזי — יאוחסן ב-centralShuSimanId של הסיפור
       "simanTitle": "אסור להזיק ממון חבירו"
     },
     {
@@ -90,7 +90,7 @@ python csv_to_stories.py other.csv
 
 ### שלב 1 — העשרה עם AI
 ```bash
-python enrich_each_story.py questions_from_life_5.jsonl
+python enrich_each_story.py questions_from_life_7.jsonl
 python enrich_each_story.py questions_from_life_5.jsonl --resume   # המשך אחרי קריסה
 python enrich_each_story.py            # ברירת מחדל: ai_enrichment_input.jsonl
 ```

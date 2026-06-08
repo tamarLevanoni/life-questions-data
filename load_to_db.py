@@ -155,7 +155,8 @@ def upsert_shas_pages(cur, items: list[dict[str, Any]],
 
 def upsert_stories(cur, items: list[dict[str, Any]],
                    book_ids: dict[str, str],
-                   topic_ids: dict[tuple[str, str], str]) -> dict[tuple[str, int], str]:
+                   topic_ids: dict[tuple[str, str], str],
+                   siman_ids: dict[tuple[str, int], str]) -> dict[tuple[str, int], str]:
     """
     שדות AI/embedding לא מטופלים כאן — נשארים NULL וימולאו ע"י
     generate_embeddings_db.py.
@@ -169,6 +170,8 @@ def upsert_stories(cur, items: list[dict[str, Any]],
                 f"Story {s['bookName']!r}-{s['storyOrder']}: "
                 f"topic {s['topicName']!r} not found"
             )
+        central = s.get("centralShu")
+        central_siman_id = siman_ids.get((central["sectionName"], central["siman"])) if central else None
         cur.execute(
             """
             INSERT INTO stories (
@@ -179,6 +182,7 @@ def upsert_stories(cur, items: list[dict[str, Any]],
                 "sourceReferencesText", "summaryAi",
                 "conceptsAi", "keywordsAi", "conceptsFromIndex", "keywordsFromIndex",
                 "videoUrl", "imageUrl",
+                "centralShuSimanId",
                 "updatedAt"
             )
             VALUES (
@@ -189,6 +193,7 @@ def upsert_stories(cur, items: list[dict[str, Any]],
                 %s, %s,
                 %s, %s, %s, %s,
                 %s, %s,
+                %s,
                 NOW()
             )
             ON CONFLICT ("bookId", "storyOrder")
@@ -208,6 +213,7 @@ def upsert_stories(cur, items: list[dict[str, Any]],
                 "keywordsFromIndex"    = EXCLUDED."keywordsFromIndex",
                 "videoUrl"             = EXCLUDED."videoUrl",
                 "imageUrl"             = EXCLUDED."imageUrl",
+                "centralShuSimanId"    = EXCLUDED."centralShuSimanId",
                 "updatedAt"            = NOW()
             RETURNING id
             """,
@@ -219,6 +225,7 @@ def upsert_stories(cur, items: list[dict[str, Any]],
                 s["sourceReferencesText"], s["summaryAi"],
                 s["conceptsAi"], s["keywordsAi"], s["conceptsFromIndex"], s["keywordsFromIndex"],
                 s["videoUrl"], s["imageUrl"],
+                central_siman_id,
             ),
         )
         ids[(s["bookName"], s["storyOrder"])] = cur.fetchone()[0]
@@ -295,7 +302,7 @@ def main(argv: list[str]) -> int:
         siman_ids    = upsert_shu_simanim(cur, seed["shu_simanim"], section_ids)
         masechet_ids = upsert_masechtot(cur, seed["masechtot"])
         page_ids     = upsert_shas_pages(cur, seed["shas_pages"], masechet_ids)
-        story_ids    = upsert_stories(cur, seed["stories"], book_ids, topic_ids)
+        story_ids    = upsert_stories(cur, seed["stories"], book_ids, topic_ids, siman_ids)
         s2shu_n      = upsert_story_to_shu(cur, seed["story_to_shu"], story_ids, siman_ids)
         s2shas_n     = upsert_story_to_shas(cur, seed["story_to_shas"], story_ids, page_ids)
 
