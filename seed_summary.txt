@@ -1,28 +1,38 @@
 DB seed summary
 ================
 books:         1
-topics:        3
-shu_sections:  2
-shu_simanim:   44
-masechtot:     3
-shas_pages:    45
-stories:       116  (0 with embedding)
-story_to_shu:  207
-story_to_shas: 66
+topics:        5
+shu_sections:  1
+shu_simanim:   33
+masechtot:     12
+shas_pages:    40
+stories:       95  (0 with embedding)
+story_to_shu:  181
+story_to_shas: 62
 
 Books:
-  שאלות מהחיים 7 - הלכות הלוואה, ריבית וגביית מלווה
+  שאלות מהחיים 8
 
 Topics:
-  [שאלות מהחיים 7 - הלכות הלוואה, ריבית וגביית מלווה] #1 הלכות הלוואה
-  [שאלות מהחיים 7 - הלכות הלוואה, ריבית וגביית מלווה] #2 הלכות גביית מלווה
-  [שאלות מהחיים 7 - הלכות הלוואה, ריבית וגביית מלווה] #3 הלכות ריבית
+  [שאלות מהחיים 8] #1 טוען ונטען
+  [שאלות מהחיים 8] #2 הרשאה וערב
+  [שאלות מהחיים 8] #3 מצרנות ושותפים
+  [שאלות מהחיים 8] #4 שליחות
+  [שאלות מהחיים 8] #5 נחלות
 
 Shu sections:
-  חושן משפט  (37 simanim)
-  יורה דעה  (7 simanim)
+  חושן משפט  (33 simanim)
 
 Masechtot:
-  #1 בבא מציעא  (26 pages)
-  #2 בבא בתרא  (14 pages)
-  #3 בבא קמא  (5 pages)
+  #1 בבא מציעא  (7 pages)
+  #2 שבועות  (4 pages)
+  #3 בבא קמא  (3 pages)
+  #4 כתובות  (7 pages)
+  #5 בבא בתרא  (8 pages)
+  #6 סנהדרין  (1 pages)
+  #7 פסחים  (1 pages)
+  #8 גיטין  (2 pages)
+  #9 קידושין  (4 pages)
+  #10 סוטה  (1 pages)
+  #11 נדרים  (1 pages)
+  #12 בכורות  (1 pages)

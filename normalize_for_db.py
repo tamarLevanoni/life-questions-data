@@ -34,6 +34,32 @@ def load_jsonl(path: Path) -> list[dict[str, Any]]:
     return rows
 
 
+_HEB_VAL = {
+    'א':1,'ב':2,'ג':3,'ד':4,'ה':5,'ו':6,'ז':7,'ח':8,'ט':9,
+    'י':10,'כ':20,'ל':30,'מ':40,'נ':50,'ס':60,'ע':70,'פ':80,'צ':90,
+    'ק':100,'ר':200,'ש':300,'ת':400,
+    'ך':20,'ם':40,'ן':50,'ף':80,'ץ':90,  # final forms
+}
+
+def _heb_to_int(v: Any) -> int:
+    if isinstance(v, int):
+        return v
+    s = str(v).strip().replace('׳', '').replace('״', '')  # strip geresh/gershayim
+    if not s:
+        return 0
+    s = s.split('-')[0].split('–')[0].strip()  # take first of a range (e.g. לו-לז → לו)
+    try:
+        return int(s)
+    except ValueError:
+        total = 0
+        for ch in s:
+            val = _HEB_VAL.get(ch)
+            if val is None:
+                raise ValueError(f"Unknown Hebrew numeral character {ch!r} in {v!r}")
+            total += val
+        return total
+
+
 def normalize(records: list[dict[str, Any]]) -> dict[str, Any]:
     books:         dict[str, dict[str, Any]] = {}          # book_name → {name}
     topics:        dict[tuple[str, str], dict[str, Any]] = {}   # (book_name, topic_name)
@@ -105,11 +131,16 @@ def normalize(records: list[dict[str, Any]]) -> dict[str, Any]:
 
         for shu in rec.get("shu") or []:
             section = (shu.get("section") or "").strip()
-            siman = shu.get("siman")
-            seif = shu.get("seif", 0)
+            raw_siman = shu.get("siman")
+            raw_seif  = shu.get("seif", 0)
             title = shu.get("simanTitle")
-            if not section or not isinstance(siman, int):
+            if not section or raw_siman is None:
                 raise ValueError(f"Story {skey}: bad shu entry {shu!r}")
+            try:
+                siman = _heb_to_int(raw_siman)
+                seif  = _heb_to_int(raw_seif)
+            except ValueError as exc:
+                raise ValueError(f"Story {skey}: bad shu entry {shu!r}") from exc
             shu_sections.setdefault(section, {"name": section})
             sim_key = (section, int(siman))
             if sim_key not in shu_simanim:
@@ -136,10 +167,14 @@ def normalize(records: list[dict[str, Any]]) -> dict[str, Any]:
 
         for shas in rec.get("shas") or []:
             masechet = (shas.get("masechet") or "").strip()
-            daf = shas.get("daf")
+            raw_daf = shas.get("daf")
             amud = (shas.get("amud") or "").strip()
-            if not masechet or not isinstance(daf, int):
+            if not masechet or raw_daf is None:
                 raise ValueError(f"Story {skey}: bad shas entry {shas!r}")
+            try:
+                daf = _heb_to_int(raw_daf)
+            except ValueError as exc:
+                raise ValueError(f"Story {skey}: bad shas entry {shas!r}") from exc
             if masechet not in masechtot:
                 masechtot[masechet] = {"name": masechet, "orderIndex": len(masechtot) + 1}
             page_key = (masechet, int(daf), amud)

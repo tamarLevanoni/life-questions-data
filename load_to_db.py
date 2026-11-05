@@ -53,16 +53,20 @@ def load_dotenv() -> None:
 def upsert_books(cur, items: list[dict[str, Any]]) -> dict[str, str]:
     """Returns {book_name: uuid}."""
     ids: dict[str, str] = {}
+
     for b in items:
         cur.execute(
             """
-            INSERT INTO books (id, "name") VALUES (%s, %s)
-            ON CONFLICT ("name") DO UPDATE SET "name" = EXCLUDED."name"
+            INSERT INTO books (id, "name", "orderIndex")
+            VALUES (%s, %s, %s)
+            ON CONFLICT ("name") DO UPDATE
+            SET "orderIndex" = EXCLUDED."orderIndex"
             RETURNING id
             """,
-            (new_id(), b["name"]),
+            (new_id(), b["name"], b["orderIndex"]),
         )
         ids[b["name"]] = cur.fetchone()[0]
+
     return ids
 
 

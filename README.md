@@ -90,8 +90,10 @@ python csv_to_stories.py other.csv
 
 ### שלב 1 — העשרה עם AI
 ```bash
-python enrich_each_story.py questions_from_life_7.jsonl
-python enrich_each_story.py questions_from_life_5.jsonl --resume   # המשך אחרי קריסה
+source .venv/bin/activate
+
+python enrich_each_story.py potchim_shulchan_shabbat_schema.jsonl
+python enrich_each_story.py questions_from_life_8.jsonl --resume   # המשך אחרי קריסה
 python enrich_each_story.py            # ברירת מחדל: ai_enrichment_input.jsonl
 ```
 
