@@ -3,3 +3,10 @@ node_modules
 .env
 
 /generated/prisma
+
+# Private YouTube OAuth credentials, resumable session URLs, state and previews
+.youtube/
+client_secret*.json
+client_secrets*.json
+__pycache__/
+.venv/

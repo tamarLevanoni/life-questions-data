@@ -1,5 +1,7 @@
 # Life Questions Data — Pipeline
 
+כלי העלאה פרטית של סרטונים ל-YouTube: [הוראות בעברית](README-youtube.md).
+
 ## זרימת העבודה הכללית
 
 ```
