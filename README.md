@@ -11,7 +11,7 @@ db_seed.json
     ↓  שלב 3 — טעינה
 Postgres (load_to_db.py)
     ↓  שלב 4 — embeddings
-embeddings בDB (generate_embeddings_db.py)
+אינדקס חיפוש ב־Postgres (story-search/search-index.ts)
 ```
 
 ---
@@ -139,7 +139,30 @@ idempotent — ניתן להריץ שוב בבטחה.
 
 ---
 
-### שלב 4 — יצירת Embeddings
+### שלב 4 — בניית אינדקס החיפוש
+
+אחרי טעינת הקטלוג ל־Postgres, מריצים את כלי האינדוקס עם Bun משורש הפרויקט.
+הכלי משתמש ב־`DIRECT_URL` או ב־`DATABASE_URL` של מסד היישום.
+
+```bash
+bun install --cwd story-search --frozen-lockfile
+bun run story-search/search-index.ts migrate
+bun run story-search/search-index.ts backfill
+bun run story-search/search-index.ts status
+```
+
+`migrate` מקים את טבלאות החיפוש ואת האינדקס המילולי. `backfill` משתמש ב־
+`OPENAI_API_KEY` כדי להשלים וקטורים חסרים ומשתמש מחדש בווקטורים שתואמים
+לחתימת הטקסט ולמודל. אחרי ייבוא או עריכה של סיפורים, מריצים שוב
+`backfill` ו־`status`. לפני הפעלת החיפוש החדש בשרת, מוודאים
+ש־`status` מציג `ready: true`.
+
+[חוזה האינדקס](story-search/index-contract.json) צריך להיות זהה לקובץ
+`src/modules/stories/search-index-contract.json` ב־`life-questions-server`.
+ברירת המחדל שומרת מסמכי `scenario`, `principle` ו־`expansion`.
+
+### כלי יצירת Embeddings לעמודות הישנות
+
 ```bash
 python generate_embeddings_db.py
 ```
@@ -152,7 +175,7 @@ UPDATE stories SET embedding = NULL;
 
 ---
 
-### חיפוש סמנטי
+### חיפוש סמנטי בעמודות הישנות
 ```bash
 python semantic_search.py "האם חייבים לשלם על נזק תוך כדי משחק?"
 python semantic_search.py "אדם שגרם נזק בשגגה" --limit 3
@@ -207,7 +230,7 @@ deactivate
 ## התקנת תלויות
 ```bash
 pip install anthropic          # שלב 1 עם Anthropic
-pip install openai             # שלב 1 עם OpenAI / שלב 4
-pip install psycopg2-binary    # שלבים 3-4
-pip install pgvector           # שלב 4 וחיפוש
+pip install openai             # שלב 1 עם OpenAI / כלי ההטמעה הישן
+pip install psycopg2-binary    # טעינה וכלי החיפוש הישנים
+pip install pgvector           # כלי ההטמעה והחיפוש הישנים
 ```

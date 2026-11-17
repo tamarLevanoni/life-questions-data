@@ -17,7 +17,7 @@ idempotent: הרצה שניה לא תקרא ל-API לסיפורים שכבר ע�
     DATABASE_URL=postgresql://...
     OPENAI_API_KEY=sk-...
 
-הערה: דורש שהמיגרציה pgvector_migration.sql רצה (תוסף vector מופעל,
+הערה: דורש שהמיגרציה story-search/migrations/pgvector_migration.sql רצה (תוסף vector מופעל,
 שדות embedding/searchText/embeddingModel קיימים).
 """
 
