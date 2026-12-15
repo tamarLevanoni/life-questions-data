@@ -65,11 +65,12 @@ def upload_rows(rows: list[Candidate], args, state, api):
     entries = state.data["entries"]
     pilot = state.data["pilots"].setdefault(args.book, [])
     completed = {key for keys in state.data["pilots"].values() for key in keys
-                 if entries.get(key, {}).get("playlist_added")}
+                 if entries.get(key, {}).get("playlist_added") or
+                 any(old.get("playlist_added") for old in entries.get(key, {}).get("previous_uploads", []))}
     if args.confirm_pilot_reviewed and len(completed) < 2:
         raise ToolError("יש להשלים שני סרטוני ניסיון לפני אישור העלאה רחבה.")
     bulk = args.confirm_pilot_reviewed and len(completed) >= 2
-    targets = [row for row in rows if row.status in {"ready", "resumable", "playlist_pending"}]
+    targets = [row for row in rows if row.status in {"ready", "resumable", "playlist_pending", "replacement"}]
     if not bulk:
         # Reserve at most two distinct stories across ALL runs, including crashes.
         available = [row for row in targets if row.story_id not in pilot][:max(0, 2 - len(pilot))]
@@ -84,11 +85,22 @@ def upload_rows(rows: list[Candidate], args, state, api):
     for row in targets:
         row.body["snippet"]["categoryId"] = category
         old = entries.get(row.story_id)
-        if old and old.get("video_id"):
+        replacing = row.status == "replacement"
+        if old and old.get("video_id") and not replacing:
             prepared.append((row, old))  # Only repair playlist membership.
             continue
         identity = fingerprint(row.path)
         digest = metadata_hash(row.body)
+        history = None
+        if replacing:
+            if (not bulk or not old or old.get("status") != "uploaded" or not old.get("playlist_added") or
+                    old.get("book_name") != args.book or old.get("story_order") != row.order or
+                    identity != row.replacement_fingerprint or identity == old.get("fingerprint") or
+                    row.story.get("videoUrl") not in (None, old.get("video_url"))):
+                raise ToolError("החלפת הסרטון אינה תואמת למעקב, לקובץ או לקישור; נדרשת בדיקה.")
+            history = old.get("previous_uploads", []) + [
+                {key: value for key, value in old.items() if key != "previous_uploads"}]
+            old = None
         if old:
             if (old.get("fingerprint") != identity or old.get("metadata_hash") != digest or
                     old.get("book_name") != args.book or old.get("story_order") != row.order):
@@ -101,6 +113,8 @@ def upload_rows(rows: list[Candidate], args, state, api):
                    "metadata_hash": digest, "status": "prepared", "created_at": now(),
                    "previous_video_url": row.story.get("videoUrl"),
                    "video_id": None, "video_url": None, "uploaded_at": None, "playlist_added": False}
+            if history:
+                old["previous_uploads"] = history
             entries[row.story_id] = old
         if not bulk and row.story_id not in pilot:
             pilot.append(row.story_id)
@@ -163,7 +177,8 @@ def run(args):
         if output.suffix.lower() != ".csv":
             raise ToolError("קובץ התצוגה המקדימה חייב להסתיים ב-.csv.")
         rows = plan(Path(args.videos_dir).expanduser(), fetch_stories(args.book), state.data,
-                    set(args.allow_existing_video_url_for))
+                    set(args.allow_existing_video_url_for), book_name=args.book,
+                    replace_changed=getattr(args, "replace_changed", False))
         if args.story:
             selected = set(args.story)
             if selected - {row.order for row in rows}:
@@ -176,7 +191,7 @@ def run(args):
         if not execute:
             print("מצב בדיקה בלבד; לא התבצע חיבור ל-YouTube או שינוי במסד.")
             return 2 if counts["invalid"] else 0
-        if not any(row.status in {"ready", "resumable", "playlist_pending"} for row in rows):
+        if not any(row.status in {"ready", "resumable", "playlist_pending", "replacement"} for row in rows):
             print("אין סרטונים תקינים שממתינים להעלאה.")
             return 2 if counts["invalid"] else 0
         from .api import YouTube

@@ -111,8 +111,10 @@ def apply_links(book: str, changes: list[dict]) -> int:
             conn.close()
 
 
-def sync_links(state, book, execute=False, completed_only=False):
+def sync_links(state, book, execute=False, completed_only=False, story_ids=None):
     entries = [e for e in state.data["entries"].values() if e.get("book_name") == book]
+    if story_ids is not None:
+        entries = [e for e in entries if e["story_id"] in story_ids]
     if completed_only:
         entries = [e for e in entries if e.get("status") == "uploaded" and e.get("video_id") and e.get("playlist_added")]
     if not entries:
@@ -125,7 +127,9 @@ def sync_links(state, book, execute=False, completed_only=False):
     if not execute:
         print("מצב בדיקה בלבד; לא שונה מידע ב-Neon או ב-YouTube.")
         return 0
-    if not pending:
+    retire = [entry for entry in entries if any(not old.get("made_private_at")
+                                               for old in entry.get("previous_uploads", []))]
+    if not pending and not retire:
         print("כל הקישורים כבר מעודכנים ב-Neon.")
         return 0
     pending_ids = {row["story_id"] for row in changes if not row["already_linked"]}
@@ -136,13 +140,22 @@ def sync_links(state, book, execute=False, completed_only=False):
     client = YouTube.connect()
     try:
         client.check_channel(channel)
-        verified = verify_remote(client, pending_entries, stories)
+        verified = verify_remote(client, pending_entries, stories) if pending_entries else None
+        count = apply_links(book, changes) if pending else 0
+        for entry in pending_entries:
+            entry["database_linked_at"] = now()
+            entry["verified_at"] = verified
+        state.save()
+        # Only retire old versions after the new link committed. A later manual
+        # run retries this step without starting another upload.
+        for entry in retire:
+            if not entry.get("verified_at"):
+                entry["verified_at"] = verify_remote(client, [entry], stories)
+                state.save()
+            for previous in entry["previous_uploads"]:
+                if not previous.get("made_private_at"):
+                    client.make_previous_private(previous, state)
     finally:
         client.close()
-    count = apply_links(book, changes)
-    for entry in pending_entries:
-        entry["database_linked_at"] = now()
-        entry["verified_at"] = verified
-    state.save()
     print(f"עודכנו {count} קישורי videoUrl ב-Neon; שדות אחרים לא שונו.")
     return 0

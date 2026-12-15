@@ -1,6 +1,25 @@
 # Life Questions Data — Pipeline
 
-כלי העלאה פרטית של סרטונים ל-YouTube: [הוראות בעברית](README-youtube.md).
+## העלאת סרטונים ל-YouTube
+
+הפעלה ידנית על כל הספרים, עם שמות קבצים מספריים כמו `25.mp4`:
+
+רק סרטונים שזמינים במחשב נבדקים להעלאה; קבצים שנמצאים בענן בלבד מדולגים בלי הורדה.
+
+```bash
+# בדיקה בלבד
+.venv/bin/python upload_new_videos.py --dry-run
+
+# העלאת חדשים ועדכון הקישורים ב-Neon
+.venv/bin/python upload_new_videos.py --execute --confirm-pilot-reviewed
+
+# העלאת חדשים וגם החלפת קבצים שתוכנם השתנה
+.venv/bin/python upload_new_videos.py --execute --confirm-pilot-reviewed --replace-changed
+```
+
+להחלפה, שמרי את הקובץ החדש באותו שם. לאחר אימות ההעלאה ועדכון הקישור, הסרטון הקודם הופך לפרטי; גם החדש מועלה כפרטי. היסטוריית הגרסאות נשמרת ב-`.youtube/state.json` — אין למחוק אותו. דגל `--confirm-pilot-reviewed` מאשר ששני סרטוני הניסיון הושלמו ונבדקו.
+
+[הכנת התיקיות, בדיקת החלפות וטיפול בתקלות](README-youtube.md).
 
 ## זרימת העבודה הכללית
 

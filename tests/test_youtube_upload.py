@@ -81,7 +81,8 @@ class OfflineTest(unittest.TestCase):
         self.assertEqual(body["snippet"]["description"], INTRO + "\n\n" + s["storyBody"] +
                          "\n\nרוצה לקרוא את התשובה המלאה? כנס עכשיו!\nhttps://stories.th-lod.org/story/story-1")
         self.assertNotIn("MUST NOT LEAK", body["snippet"]["description"])
-        self.assertEqual(body["status"], {"privacyStatus": "private", "selfDeclaredMadeForKids": False})
+        self.assertEqual(body["status"], {"privacyStatus": "private", "selfDeclaredMadeForKids": False,
+                                          "containsSyntheticMedia": True})
         self.assertEqual(body["snippet"]["tags"].count("תשלום"), 1)
 
     def test_limits_do_not_truncate(self):
@@ -123,6 +124,35 @@ class OfflineTest(unittest.TestCase):
         target = self.video(content=b"")
         (self.videos / "2.mp4").symlink_to(target)
         self.assertTrue(all(r.status == "invalid" for r in plan(self.videos, [story(), story(2)], {})))
+
+    def test_cloud_only_replacements_are_skipped_without_reading_content(self):
+        row = self.candidate()
+        self.entry(row, status="uploaded", video_id="old", playlist_added=True)
+        with patch("youtube_upload.core.is_cloud_only", return_value=True), \
+                patch.object(Path, "open", side_effect=AssertionError("Must not download")):
+            rows = plan(self.videos, [row.story], self.state.data, replace_changed=True)
+            self.assertEqual(rows[0].status, "cloud_only")
+            with self.assertRaises(ToolError):
+                fingerprint(row.path)
+
+    def test_cloud_only_duplicate_does_not_block_local_video(self):
+        self.video("1.mp4")
+        self.video("01.mov")
+        with patch("youtube_upload.core.is_cloud_only", side_effect=lambda path: path.name == "01.mov"):
+            rows = {row.path.name: row for row in plan(self.videos, [story()], {})}
+        self.assertEqual(rows["1.mp4"].status, "ready")
+        self.assertEqual(rows["01.mov"].status, "cloud_only")
+
+    def test_cloud_file_is_not_uploaded_if_evicted_after_planning(self):
+        row = self.candidate()
+        entry = self.entry(row, session_url=SESSION, status="uploading")
+        for checks in ([True], [False, True]):
+            client = self.client([])
+            with patch.object(api, "is_cloud_only", side_effect=checks), \
+                    patch.object(Path, "open", side_effect=AssertionError("Must not download")), \
+                    self.assertRaises(ToolError):
+                client.upload(row, entry, self.state)
+            client.session.request.assert_not_called()
 
     def test_existing_video_url_skipped(self):
         self.video()
@@ -467,6 +497,111 @@ class OfflineTest(unittest.TestCase):
         self.assertEqual(verify.call_args.args[1], [new])
         self.assertEqual(old["verified_at"], "earlier")
         self.assertEqual(new["verified_at"], "now")
+
+    def test_all_book_folder_mapping_requires_whole_name_and_unique_match(self):
+        from upload_new_videos import discover_books
+        for name in ("שאלות מהחיים 1", "שאלות מהחיים 10", "חיים של תפילה"):
+            (self.root / name / "סרטונים").mkdir(parents=True)
+        names = ["שאלות מהחיים 1 - שם מלא", "שאלות מהחיים 10 - שם מלא", "חיים של תפילה"]
+        self.assertEqual({name for name, _ in discover_books(self.root, names)}, set(names))
+        with self.assertRaises(ToolError):
+            discover_books(self.root, names + ["שאלות מהחיים 1 - שם נוסף"])
+
+    def test_replacement_uses_content_hash_archives_previous_and_resumes(self):
+        row = self.candidate()
+        previous = self.entry(row, status="uploaded", video_id="old", video_url="https://www.youtube.com/watch?v=old",
+                              playlist_added=True)
+        row.story["videoUrl"] = previous["video_url"]
+        self.assertEqual(plan(self.videos, [row.story], self.state.data, replace_changed=True)[0].status, "already_uploaded")
+        row.path.write_bytes(b"replacement")
+        changed = plan(self.videos, [row.story], self.state.data, replace_changed=True)
+        self.assertEqual(changed[0].status, "replacement")
+        self.assertEqual(self.state.data["entries"][row.story_id]["video_id"], "old")
+        self.state.data["entries"]["pilot-2"] = dict(story_id="pilot-2", status="uploaded", video_id="p2", playlist_added=True)
+        self.state.data["pilots"][BOOK] = [row.story_id, "pilot-2"]
+        args = argparse.Namespace(book=BOOK, limit=1, confirm_pilot_reviewed=True)
+        client = Mock()
+        client.category.return_value = "27"
+        client.upload.side_effect = ToolError("interrupted")
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(upload_rows(changed, args, self.state, client), 2)
+        current = self.state.data["entries"][row.story_id]
+        self.assertEqual(current["previous_uploads"][0]["video_id"], "old")
+        self.assertEqual(current["previous_video_url"], previous["video_url"])
+        resumed = plan(self.videos, [row.story], self.state.data)
+        self.assertEqual(resumed[0].status, "ready")
+        client.upload.side_effect = lambda row, entry, state: entry.update(video_id="new")
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(upload_rows(resumed, args, self.state, client), 0)
+        self.assertEqual(current["video_id"], "new")
+
+    def test_previous_becomes_private_only_after_neon_update_and_failure_is_retryable(self):
+        row = self.candidate()
+        previous = dict(video_id="old", video_url="https://www.youtube.com/watch?v=old")
+        entry = self.entry(row, status="uploaded", video_id="new", video_url="https://www.youtube.com/watch?v=new",
+                           previous_video_url=previous["video_url"], playlist_added=True, previous_uploads=[previous])
+        row.story["videoUrl"] = previous["video_url"]
+        self.state.data["channel_id"] = "channel"
+        client = Mock()
+        def retire(old, state):
+            self.assertTrue(entry.get("database_linked_at"))
+            self.assertEqual(row.story["videoUrl"], entry["video_url"])
+            old["made_private_at"] = "now"
+        with patch("youtube_upload.sync.fetch_stories", side_effect=lambda book: [row.story]), \
+                patch("youtube_upload.sync.atomic_json"), patch("youtube_upload.sync.YouTube.connect", return_value=client), \
+                patch("youtube_upload.sync.verify_remote", return_value="verified"), \
+                patch("youtube_upload.sync.apply_links", side_effect=lambda book, changes: row.story.update(videoUrl=entry["video_url"]) or 1) as apply, \
+                patch.dict(os.environ, {"YOUTUBE_CHANNEL_ID": "channel"}), redirect_stdout(io.StringIO()):
+            client.make_previous_private.side_effect = ToolError("privacy failure")
+            with self.assertRaises(ToolError):
+                sync_links(self.state, BOOK, execute=True)
+            self.assertTrue(entry.get("database_linked_at"))
+            client.make_previous_private.side_effect = retire
+            self.assertEqual(sync_links(self.state, BOOK, execute=True), 0)
+            self.assertEqual(sync_links(self.state, BOOK, execute=True), 0)
+            self.assertEqual(apply.call_count, 1)
+            self.assertEqual(client.make_previous_private.call_count, 2)
+
+    def test_privacy_update_preserves_status_settings_and_verifies_result(self):
+        self.state.data["channel_id"] = "channel"
+        previous = dict(video_id="old")
+        status = dict(privacyStatus="public", license="creativeCommon", embeddable=True,
+                      publicStatsViewable=True, selfDeclaredMadeForKids=False, containsSyntheticMedia=True,
+                      uploadStatus="processed")
+        client = self.client([response(data={"items": [{"snippet": {"channelId": "channel"}, "status": status}]}),
+                              response(), response(data={"items": [{"status": {"privacyStatus": "private"}}]})])
+        client.make_previous_private(previous, self.state)
+        sent = client.session.request.call_args_list[1].kwargs
+        self.assertEqual(sent["params"], {"part": "status"})
+        self.assertEqual(sent["json"]["status"], {**{key: value for key, value in status.items() if key != "uploadStatus"},
+                                                  "privacyStatus": "private"})
+        self.assertEqual(previous["status_before_private"]["privacyStatus"], "public")
+        self.assertIn("made_private_at", previous)
+
+    def test_ai_disclosure_preserves_legacy_metadata_hash(self):
+        body, _ = metadata(story())
+        original = dict(body, status={key: value for key, value in body["status"].items()
+                                     if key != "containsSyntheticMedia"})
+        import hashlib
+        legacy = hashlib.sha256(json.dumps(original, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+        self.assertEqual(metadata_hash(body), legacy)
+
+    def test_ai_disclosure_preserves_status_and_requires_youtube_acknowledgement(self):
+        status = dict(privacyStatus="private", publishAt="2030-01-01T00:00:00Z", license="creativeCommon",
+                      embeddable=True, publicStatsViewable=True, selfDeclaredMadeForKids=False,
+                      uploadStatus="processed", containsSyntheticMedia=False)
+        video = dict(id="video", snippet={"channelId": "channel"}, status=status)
+        client = self.client([response(data={"status": {"containsSyntheticMedia": True}})])
+        client.disclose_ai(video, "channel")
+        sent = client.session.request.call_args.kwargs
+        self.assertEqual(sent["params"], {"part": "status"})
+        self.assertEqual(sent["json"], {"id": "video", "status": {
+            **{key: value for key, value in status.items() if key != "uploadStatus"}, "containsSyntheticMedia": True}})
+        with self.assertRaises(ToolError):
+            client.disclose_ai(video, "other-channel")
+        unconfirmed = self.client([response(data={"status": {}})])
+        with self.assertRaises(ToolError):
+            unconfirmed.disclose_ai(video, "channel")
 
 
 if __name__ == "__main__":

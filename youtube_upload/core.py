@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import re
+import stat
 import unicodedata
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
@@ -100,7 +101,8 @@ def metadata(story: dict) -> tuple[dict, list[str]]:
         errors.append("תגיות אינן תקינות או חורגות מ-500 תווים; נדרשת בדיקה")
     return {"snippet": {"title": title, "description": description, "tags": tags,
                          "defaultLanguage": "he", "defaultAudioLanguage": "he"},
-            "status": {"privacyStatus": "private", "selfDeclaredMadeForKids": False}}, errors
+            "status": {"privacyStatus": "private", "selfDeclaredMadeForKids": False,
+                       "containsSyntheticMedia": True}}, errors
 
 
 @dataclass
@@ -111,6 +113,7 @@ class Candidate:
     body: dict = field(default_factory=dict)
     status: str = "ready"
     errors: list[str] = field(default_factory=list)
+    replacement_fingerprint: dict | None = None
 
     @property
     def story_id(self):
@@ -118,7 +121,7 @@ class Candidate:
 
 
 def plan(videos_dir: Path, stories: list[dict], state: dict,
-         allow_existing_orders: set[int] | None = None) -> list[Candidate]:
+         allow_existing_orders: set[int] | None = None, *, book_name=None, replace_changed=False) -> list[Candidate]:
     if not videos_dir.is_dir():
         raise ToolError("VIDEOS_DIR חייב להפנות לתיקיית סרטונים קיימת.")
     files = sorted(p for p in videos_dir.iterdir() if p.suffix.lower() in VIDEO_EXTENSIONS)
@@ -129,8 +132,14 @@ def plan(videos_dir: Path, stories: list[dict], state: dict,
         by_order[story["storyOrder"]].append(story)
     rows = [Candidate(p, int(p.stem) if re.fullmatch(r"[0-9]{1,9}", p.stem) and int(p.stem) > 0
                       else None) for p in files]
-    counts = Counter(r.order for r in rows if r.order is not None)
     for row in rows:
+        if is_cloud_only(row.path):
+            row.status = "cloud_only"
+            row.errors.append("הקובץ נמצא בענן בלבד; דולג ללא הורדה")
+    counts = Counter(r.order for r in rows if r.order is not None and r.status != "cloud_only")
+    for row in rows:
+        if row.status == "cloud_only":
+            continue
         if row.order is None:
             row.errors.append("שם הקובץ חייב להיות מספר סיפור חיובי בלבד")
         elif counts[row.order] > 1:
@@ -140,10 +149,29 @@ def plan(videos_dir: Path, stories: list[dict], state: dict,
             row.errors.append("לא נמצאה התאמה יחידה לפי storyOrder")
         else:
             row.story = matches[0]
+            if book_name and any(entry.get("book_name") == book_name and entry.get("story_order") == row.order and
+                                 entry["story_id"] != row.story_id for entry in state.get("entries", {}).values()):
+                row.status = "invalid"
+                row.errors.append("מזהה הסיפור השתנה באותו מספר; נדרשת בדיקה לפני שימוש בסרטון הקיים")
+                continue
             row.body, errors = metadata(row.story)
             row.errors.extend(errors)
             entry = state.get("entries", {}).get(row.story_id, {})
-            if row.story.get("videoUrl") and row.order not in (allow_existing_orders or set()):
+            # An authorized replacement may still be uploading while Neon points
+            # at the previous version. Continue that same session on a later run.
+            replacing = (entry.get("previous_uploads") and
+                         row.story.get("videoUrl") == entry.get("previous_video_url"))
+            if (replace_changed and entry.get("status") == "uploaded" and entry.get("playlist_added") and
+                    entry.get("fingerprint") and row.path.is_file() and not row.path.is_symlink() and row.path.stat().st_size):
+                identity = fingerprint(row.path)
+                if identity != entry["fingerprint"]:
+                    row.status = "replacement"
+                    row.replacement_fingerprint = identity
+                    if row.story.get("videoUrl") not in (None, entry.get("video_url")):
+                        row.errors.append("הקישור ב-Neon שונה מהסרטון שבמעקב; ההחלפה נחסמה")
+            if row.status == "replacement":
+                pass
+            elif row.story.get("videoUrl") and row.order not in (allow_existing_orders or set()) and not replacing:
                 row.status = "already_uploaded"
                 row.errors.append("כבר קיים videoUrl ב-Neon; לא תתבצע העלאה")
             elif entry.get("video_id"):
@@ -175,7 +203,13 @@ def write_preview(rows: list[Candidate], output: Path) -> None:
                              row.status, "; ".join(row.errors)])
 
 
+def is_cloud_only(path: Path) -> bool:
+    return bool(getattr(path.stat(), "st_flags", 0) & getattr(stat, "SF_DATALESS", 0x40000000))
+
+
 def fingerprint(path: Path) -> dict:
+    if is_cloud_only(path):
+        raise ToolError(f"{path.name}: הקובץ נמצא בענן בלבד; דולג ללא הורדה.")
     before = path.stat()
     digest = hashlib.sha256()
     with path.open("rb") as stream:
@@ -183,7 +217,7 @@ def fingerprint(path: Path) -> dict:
             digest.update(chunk)
     after = path.stat()
     if (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
-        raise ToolError("קובץ הסרטון השתנה במהלך הבדיקה; ההעלאה נעצרה.")
+        raise ToolError(f"{path.name}: קובץ הסרטון השתנה במהלך הבדיקה; המתינו לסיום הסנכרון והריצו שוב.")
     return {"sha256": digest.hexdigest(), "size": after.st_size}
 
 
@@ -192,4 +226,7 @@ def file_signature(stat) -> list[int]:
 
 
 def metadata_hash(body: dict) -> str:
+    # Disclosure can be updated independently; keep legacy upload hashes valid.
+    body = dict(body, status={key: value for key, value in body["status"].items()
+                             if key != "containsSyntheticMedia"})
     return hashlib.sha256(json.dumps(body, sort_keys=True, ensure_ascii=False).encode()).hexdigest()

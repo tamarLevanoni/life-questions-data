@@ -9,7 +9,7 @@ import time
 from email.utils import parsedate_to_datetime
 from urllib.parse import urlsplit
 
-from .core import DATA_DIR, ToolError, file_signature
+from .core import DATA_DIR, ToolError, file_signature, is_cloud_only
 from .state import atomic_json, now, private_dir
 
 SCOPE = "https://www.googleapis.com/auth/youtube.force-ssl"
@@ -107,6 +107,44 @@ class YouTube:
                 atomic_json(DATA_DIR / "token.json", json.loads(credentials.to_json()))
         finally:
             self.session.close()
+
+    def make_previous_private(self, previous, state):
+        """Retire an old version, preserving status fields and a private backup."""
+        video_id = previous["video_id"]
+        items = self.get("videos", part="snippet,status", id=video_id).get("items", [])
+        if len(items) != 1 or items[0].get("snippet", {}).get("channelId") != state.data["channel_id"]:
+            raise ToolError("לא ניתן לאמת את הסרטון הקודם בערוץ; הפרטיות לא שונתה.")
+        status = items[0]["status"]
+        if status.get("privacyStatus") != "private" or status.get("publishAt"):
+            previous.setdefault("status_before_private", status)
+            state.save()
+            # Omitting publishAt cancels a scheduled publication of the old version.
+            updated = {key: status[key] for key in ("license", "embeddable", "publicStatsViewable",
+                                                    "selfDeclaredMadeForKids", "containsSyntheticMedia")
+                       if key in status}
+            updated["privacyStatus"] = "private"
+            self.request("PUT", "videos", repeat=True, params={"part": "status"},
+                         json={"id": video_id, "status": updated})
+            items = self.get("videos", part="status", id=video_id).get("items", [])
+            if (len(items) != 1 or items[0].get("status", {}).get("privacyStatus") != "private" or
+                    items[0].get("status", {}).get("publishAt")):
+                raise ToolError("פרטיות הסרטון הקודם טרם אומתה; הטיפול יושלם בהרצה הבאה.")
+        previous["made_private_at"] = now()
+        state.save()
+
+    def disclose_ai(self, video, channel_id):
+        if video.get("snippet", {}).get("channelId") != channel_id:
+            raise ToolError("הסרטון אינו שייך לערוץ שהוגדר; סימון AI לא שונה.")
+        status = video["status"]
+        updated = {key: status[key] for key in ("privacyStatus", "publishAt", "license", "embeddable",
+                                                "publicStatsViewable", "selfDeclaredMadeForKids") if key in status}
+        updated["containsSyntheticMedia"] = True
+        result = self.request("PUT", "videos", repeat=True, params={"part": "status"},
+                              json={"id": video["id"], "status": updated}).json()
+        # YouTube echoes this field on writes; videos.list may omit it.
+        if result.get("status", {}).get("containsSyntheticMedia") is not True:
+            raise ToolError("YouTube לא אישר את סימון ה-AI; נדרשת בדיקה לפני המשך.")
+        return result
 
     def request(self, method, endpoint, *, repeat=False, accepted=(), **kwargs):
         import requests
@@ -218,6 +256,8 @@ class YouTube:
         state.save()
 
     def upload(self, row, entry, state):
+        if is_cloud_only(row.path):
+            raise ToolError(f"{row.path.name}: הקובץ נמצא בענן בלבד; דולג ללא הורדה.")
         total = entry["fingerprint"]["size"]
         signature = entry.get("file_signature") or file_signature(row.path.stat())
         if file_signature(row.path.stat()) != signature or row.path.stat().st_size != total:
@@ -242,6 +282,8 @@ class YouTube:
             state.save()
         session = valid_session(entry["session_url"])
         offset, failures, probe = 0, 0, True
+        if is_cloud_only(row.path):
+            raise ToolError(f"{row.path.name}: הקובץ נמצא בענן בלבד; דולג ללא הורדה.")
         with row.path.open("rb") as stream:
             while True:
                 if file_signature(os.fstat(stream.fileno())) != signature:
